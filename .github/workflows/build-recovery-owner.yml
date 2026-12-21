@@ -1,0 +1,65 @@
+name: Build Recovery Owner Tool (macos-26)
+
+on:
+  push:
+    branches:
+      - ci-build-recovery-667
+
+permissions:
+  contents: read
+
+jobs:
+  build-owner:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build aurora-fresh-owner (arm64 macOS 13 target)
+        working-directory: macOS/Recovery
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/out"
+          mkdir -p "$OUT"
+          ARCH="$(uname -m)"
+          xcrun swiftc --version | head -n 1
+          xcrun clang -target "${ARCH}-apple-macos13.0" -c -Wall -Wextra -Werror \
+            -I Compression/include Compression/RecoveryCompression.c \
+            -o "$OUT/recovery-compression.o"
+          ./Tools/require-macos13.sh "$OUT/recovery-compression.o"
+
+          fresh=(
+            -target "${ARCH}-apple-macos13.0" -parse-as-library -I Compression/include
+            Sources/MacOSRemoval.swift Sources/EnrollmentGate.swift Sources/FreshWholeDisk.swift
+            Sources/FreshWholeDiskInstall.swift Sources/FreshStartupContainer.swift Sources/FreshStartupFiles.swift
+            Sources/RestoreImageSource.swift Sources/FreshStartupInstall.swift Sources/FreshFirstOwner.swift
+            Sources/Account/RecoveryDigest.swift Sources/RestoreImageKey.swift
+            Sources/RestoreImageKeyAgreement.swift Sources/RestoreImageMember.swift
+            Sources/RestoreImageDirectory.swift Sources/RestoreImageStream.swift Sources/RestoreImageArchive.swift
+            Sources/RestoreImageResourceFork.swift Sources/RestoreImageStubPlan.swift Sources/RestoreImageStubFiles.swift
+            "$OUT/recovery-compression.o" -lcompression
+          )
+          fresh_payload=(
+            "${fresh[@]}"
+            Sources/Account/AuraStage1.swift Sources/FreshPayload.swift Sources/FreshPayloadInstall.swift
+          )
+
+          for native in Authorization account-command account-token; do
+            xcrun clang -target "${ARCH}-apple-macos13.0" -c -Wall -Wextra -Werror -I Native \
+              "Native/$native.c" -o "$OUT/fresh-$native.o"
+          done
+
+          xcrun swiftc "${fresh_payload[@]}" -I Tools/Native Sources/BootSelection.swift \
+            Sources/FreshHardware.swift Sources/FreshOwner.swift Tools/FreshFirstOwnerTool.swift \
+            "$OUT/fresh-Authorization.o" "$OUT/fresh-account-command.o" "$OUT/fresh-account-token.o" \
+            -o "$OUT/aurora-fresh-owner"
+          rc=0; "$OUT/aurora-fresh-owner" 2>/dev/null || rc=$?; test "$rc" -eq 64
+          ./Tools/require-macos13.sh "$OUT/aurora-fresh-owner"
+          shasum -a 256 "$OUT/aurora-fresh-owner" | tee "$OUT/aurora-fresh-owner.sha256"
+          file "$OUT/aurora-fresh-owner"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aurora-fresh-owner
+          path: |
+            ${{ runner.temp }}/out/aurora-fresh-owner
+            ${{ runner.temp }}/out/aurora-fresh-owner.sha256
+          retention-days: 3
