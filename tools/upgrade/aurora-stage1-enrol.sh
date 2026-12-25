@@ -130,7 +130,10 @@ check_job_has_no_secrets() {
   file="$1"
   # Refuse any key whose name suggests a password, credential, secret, token, or auth blob,
   # whether pretty-printed or single-line JSON (portable across BSD sed and GNU sed).
-  compact=$(tr 'A-Z' 'a-z' < "$file" 2>/dev/null | tr -d ' \t\r\n')
+  # An owner may be called "author", so blank that one value first. Everything else in the
+  # file is still searched.
+  compact=$(tr 'A-Z' 'a-z' < "$file" 2>/dev/null | tr -d ' \t\r\n' |
+    LC_ALL=C sed -E 's/([{,])"owner_username":"([^"\\]|\\.)*"/\1"owner_username":""/g')
   case "$compact" in
     *\"*pass*\":*|*\"*secret*\":*|*\"*cred*\":*|*\"*token*\":*|*\"*shadow*\":*|*\"*kerberos*\":*|*\"*keybag*\":*|*\"*auth*\":*)
       die "refusing ESP job $file: disallowed secret/credential key present"

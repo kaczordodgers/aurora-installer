@@ -805,7 +805,8 @@ def write_stage1_job(
         dest_dir.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         raise OwnerError(f"Cannot save the job at {dest}. Check the EFI partition and retry. {exc}") from exc
-    data = (json.dumps(validated, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    # Recovery reads the job with sed, which can't decode \uXXXX: write names as UTF-8.
+    data = (json.dumps(validated, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
     with stage1_job_writer_lock(dest_dir) as dfd:
         refuse_dropped_compression(dest, validated, dfd)
         return _publish_stage1_job(dest_dir, data, dfd)

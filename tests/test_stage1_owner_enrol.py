@@ -910,6 +910,48 @@ class RecoveryEnrolSecurityTests(unittest.TestCase):
                         self.assertNotIn("configure-boot", result.stdout + result.stderr)
                         self.assertEqual(job.read_bytes(), before)
 
+    def _plan(self, h, job, *more):
+        return subprocess.run(
+            ["sh", str(ENROL_SCRIPT), "--dry-run", "--esp-job", str(job), "--object", str(h["stage1"]), *more],
+            env=h["env"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=10,
+        )
+
+    def _write_job(self, h, name, volume_name, username):
+        job = json.loads(h["job"].read_text())
+        return AO.write_stage1_job(
+            h["job"].parent / name, volume_group=VGID_J413, volume_name=volume_name,
+            owner=AO.OwnerAccount(username=username, uuid=UID_ALICE),
+            stage1_object=job["stage1_object"], stage1_sha256=job["stage1_sha256"],
+        )
+
+    def test_recovery_reads_a_non_ascii_volume_name(self):
+        with tempfile.TemporaryDirectory() as td:
+            h = self._make_harness(Path(td), expected_pass="unused")
+            for i, name in enumerate(("Zoë\u2019s Aurora", "極光", "Aurora 🌌", "Alice's Aurora")):
+                with self.subTest(volume=name):
+                    r = self._plan(h, self._write_job(h, str(i), name, "alice"))
+                    # The runner looks for the volume by this name. None is mounted here.
+                    self.assertIn(f"target volume /Volumes/{name} is not mounted", r.stderr)
+
+    def test_owner_name_is_not_taken_for_a_secret_key(self):
+        with tempfile.TemporaryDirectory() as td:
+            h = self._make_harness(Path(td), expected_pass="unused")
+            for owner in ("author", "shadow", "passos"):
+                with self.subTest(owner=owner):
+                    job = self._write_job(h, owner, "Aurora", owner)
+                    r = self._plan(h, job, "--volume", str(h["vol"]))
+                    self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                    self.assertIn(f"owner={owner} ", r.stdout)
+                    # The same job with a secret beside that name is still refused.
+                    data = json.loads(job.read_text())
+                    for extra in ({"password": "x"}, {"zz_token": "x"}, {"a\"pass\"owner_username": "x", "z": 1},
+                                  {"zz": {"owner_username": "x", "auth": "x"}}, {"note": "password=x", "z": 1}):
+                        for indent in (None, 2):
+                            job.write_text(json.dumps({**data, **extra}, indent=indent, ensure_ascii=False))
+                            r = self._plan(h, job, "--volume", str(h["vol"]))
+                            self.assertNotEqual(r.returncode, 0, extra)
+                            self.assertIn("disallowed secret/credential key", r.stderr)
+
     def test_unpaired_recovery_opens_startup_disk_without_an_enrolment_prompt(self):
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
