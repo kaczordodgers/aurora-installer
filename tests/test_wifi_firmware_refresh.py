@@ -672,6 +672,44 @@ class VerifyRevertTest(Case):
         awf.revert(esp, out=self.out.append, swap=lambda a, b: False, backup_root=self.backups)
         self.assertEqual(awf.tree_hashes(esp), old)
 
+    def test_prune_keeps_new_backup_and_verify_reverts_when_clock_is_behind(self):
+        self.backups.mkdir(parents=True, exist_ok=True)
+        old1 = self.backups / (awf.BACKUP_PREFIX + "20261224-120000-old1")
+        old2 = self.backups / (awf.BACKUP_PREFIX + "20261225-120000-old2")
+        old1.mkdir()
+        old2.mkdir()
+        with mock.patch.object(awf.time, "strftime", return_value=awf.BACKUP_PREFIX + "19700101-000005-"):
+            esp, old, st = self.changed()
+        created = pathlib.Path(st["pending"]["backup"])
+        self.assertTrue(created.is_dir())
+        self.assertFalse(old1.exists())
+        self.assertTrue(old2.is_dir())
+        text = "brcmfmac 0000:01:00.0: brcmf_pcie_setup: Dongle setup failed\n"
+        r = awf.verify(st, esp, out=self.out.append, log_text=text, wait=0,
+                       unpacked_sha=lambda n: st["pending"]["expect"][n], state_dir=self.state,
+                       swap=lambda a, b: False)
+        self.assertEqual(r, "reverted")
+        self.assertEqual(awf.tree_hashes(esp), old)
+
+    def test_revert_by_hand_uses_recorded_backup_when_clock_is_behind(self):
+        older_esp = make_esp(self.root / "older", wifi_tree("older"))
+        self.backups.mkdir(parents=True, exist_ok=True)
+        older = self.backups / (awf.BACKUP_PREFIX + "20261225-120000-older")
+        older.mkdir()
+        awf.copy_verified(older_esp / "vendorfw", older / "vendorfw")
+        awf.copy_verified(awf.esp_all_firmware(older_esp), older / "all_firmware.tar.gz")
+        with mock.patch.object(awf.time, "strftime", return_value=awf.BACKUP_PREFIX + "19700101-000005-"):
+            esp, old, st = self.changed()
+        # Even after a verified boot clears pending, manual revert still restores the last change.
+        r = awf.verify(st, esp, out=self.out.append, log_text=self.UP_LINE, wait=0,
+                       unpacked_sha=lambda n: st["pending"]["expect"][n], state_dir=self.state,
+                       swap=lambda a, b: False)
+        self.assertEqual(r, "ok")
+        with mock.patch.object(awf, "STATE_DIR", self.state):
+            awf.revert(esp, out=self.out.append, swap=lambda a, b: False,
+                       backup_root=self.backups)
+        self.assertEqual(awf.tree_hashes(esp), old)
+
 
 KVER = "6.18.4-400.aurora.fc44.aarch64"
 KVER2 = "6.18.5-400.aurora.fc44.aarch64"

@@ -1571,10 +1571,13 @@ def write_state(state, state_dir=None):
         os.close(fd)
 
 
-def prune_backups(backup_root, keep=KEEP_BACKUPS):
+def prune_backups(backup_root, newest, keep=KEEP_BACKUPS):
+    # The names carry the clock, which may have been set back: newest is the
+    # backup just made, whatever its name says.
     with contextlib.suppress(OSError):
-        olds = sorted(p for p in pathlib.Path(backup_root).iterdir()
-                      if p.name.startswith(BACKUP_PREFIX) and p.is_dir())
+        olds = sorted((p for p in pathlib.Path(backup_root).iterdir()
+                       if p.name.startswith(BACKUP_PREFIX) and p.is_dir()),
+                      key=lambda p: (p.name == newest.name, p.name))
         for p in olds[:-keep] if keep else olds:
             shutil.rmtree(p, ignore_errors=True)
 
@@ -1726,7 +1729,7 @@ def update(esp, macos=None, board=None, dry_run=False, backup_root=None,
         for part in parts:
             expect.update(part.expect(files))
         record = {"build": macos.build, "version": macos.version, "board": macos.board,
-                  "device": macos.device,
+                  "device": macos.device, "backup": str(backup),
                   "volume": macos.volume.name, "result": "updated", "tool": tool_digest(),
                   "parts": [part.key for part in parts],
                   "pending": {"backup": str(backup), "expect": expect, "probes": required,
@@ -1734,7 +1737,7 @@ def update(esp, macos=None, board=None, dry_run=False, backup_root=None,
         intend_rebind(esp, built, state_dir, done=record)
         commit(esp, pairs, backup, swap)
         write_state(dict(record, rebind=read_state(state_dir).get("rebind")), state_dir)
-        prune_backups(backup_root)
+        prune_backups(backup_root, backup)
         bind(esp, built, state_dir, out)
         out(f"Done: macOS {macos.build}'s radio firmware is on the ESP and loads at the next boot. "
             f"The previous files are in {backup}.")
@@ -1897,7 +1900,8 @@ def verify(state, esp, out=print, log_text=None, wait=VERIFY_WAIT, sleep=time.sl
     return "reverted"
 
 
-def revert(esp, backup=None, out=print, swap=exchange, backup_root=None, intend=None):
+def revert(esp, backup=None, out=print, swap=exchange, backup_root=None, intend=None,
+           state_dir=None):
     """Put a backup's files back; returns the restored archive's checked
     digest, or None. intend(digest) runs before the ESP changes."""
     backup_root = backup_root or BACKUP_ROOT
@@ -1908,7 +1912,9 @@ def revert(esp, backup=None, out=print, swap=exchange, backup_root=None, intend=
             if pathlib.Path(backup_root).is_dir() else []
         if not olds:
             raise Refused(f"no radio firmware backup in {backup_root}")
-        backup = olds[-1]
+        # The last change's own backup; the names only order by the clock.
+        last = read_state(state_dir).get("backup")
+        backup = next((p for p in olds if str(p) == last), olds[-1])
     pairs = []
     if (backup / "all_firmware.tar.gz").is_file():
         dst = None
