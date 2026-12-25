@@ -260,6 +260,51 @@
       XCTAssertNil(disk.display(shrinkable: [:]).rows[0].shrink)
     }
 
+    /// An M2 MacBook Air with 52 GB free: the screen offered 14 GB, and the next
+    /// step could free only 4 GB.
+    func testShrinkOffersWhatPlanningCanFreeOnceTheReleaseIsKnown() throws {
+      var disk = LayoutFixture()
+      let macOS = disk.add(.macOS, "Macintosh HD", 200 * gb, free: 52 * gb)
+      let gap = disk.add(.free, "Free", 60 * gb)
+      let target = InstallerPlanTarget.shrink(sourceIdentifier: macOS)
+      let layout = disk.display()
+      let reserve = 10 * gb
+
+      let shown = try XCTUnwrap(layout.reserving(reserve).option(for: target))
+      XCTAssertEqual(shown.sizeText, "up to 4 GB")
+      XCTAssertTrue(shown.detail.hasSuffix("Installing needs another 10 GB in macOS."))
+      // Planning refuses the same disk with the same amount.
+      let inventory = ValidatedEngineInventory(
+        layoutDigest: "sha256:" + String(repeating: "a", count: 64),
+        systemStoreIdentifier: "disk0",
+        candidates: [
+          ValidatedEngineCandidate(
+            kind: "resize", sourceIdentifier: macOS, offsetBytes: 0, lengthBytes: 200 * gb,
+            minimumInstallBytes: 12 * gb, minimumContainerBytes: 186 * gb, identityDigest: nil)
+        ])
+      XCTAssertThrowsError(
+        try InstallerAllocationRecommendation(
+          inventory: inventory, reservedBytes: reserve, target: target)
+      ) {
+        guard
+          case .insufficientSpace(_, let available)? = $0 as? InstallerAllocationRecommendationError
+        else { return XCTFail("\($0)") }
+        XCTAssertEqual("up to \(PlainLanguage.bytes(available))", shown.sizeText)
+      }
+
+      // Until the release's catalog is read, the size says it is an estimate.
+      let estimate = try XCTUnwrap(layout.reserving(nil).option(for: target))
+      XCTAssertEqual(estimate.sizeText, "up to 14 GB")
+      XCTAssertTrue(estimate.detail.contains("This is an estimate"))
+      let none = try XCTUnwrap(layout.reserving(20 * gb).option(for: target))
+      XCTAssertEqual(none.sizeText, "not enough space")
+      // Free space isn't taken from macOS, so nothing comes off it.
+      let free = InstallerPlanTarget.freeSpace(
+        offsetBytes: try XCTUnwrap(disk.regions.first { $0.kind == .free }?.offsetBytes))
+      XCTAssertEqual(layout.reserving(reserve).option(for: free), layout.option(for: free))
+      XCTAssertEqual(layout.reserving(reserve).preselectedOption?.id, gap)
+    }
+
     func testFreeSpaceRightAfterMacOSIsSeparateFromShrinkingIt() {
       var disk = LayoutFixture()
       let macOS = disk.add(.macOS, "Macintosh HD", 300 * gb, free: 92 * gb)

@@ -291,6 +291,29 @@
       XCTAssertEqual(rejected, .checkFailed(.verification))
     }
 
+    func testACatalogReadSaysWhatPlanningWillReserveForThisMac() async throws {
+      let configuration = try configuration()
+      let coordinator = coordinator(serving: [
+        configuration.catalogURL(for: .testing): try envelope(modelCatalog(devices: [thisMac]))
+      ])
+      func reserve(_ channel: ReleaseChannel, _ device: String) async -> UInt64? {
+        await coordinator.check(
+          configuration: configuration, channel: channel, deviceIdentifier: device,
+          validationTime: now, previouslyAcceptedCatalog: nil
+        ).planningReserveBytes
+      }
+
+      let listed = await reserve(.testing, thisMac)
+      let unlisted = await reserve(.testing, "apple,j274")
+      let unreachable = await reserve(.rc, thisMac)
+
+      // One byte of metadata and one of payload: two copies of each, and the
+      // payload still to download.
+      XCTAssertEqual(listed, 5)
+      XCTAssertNil(unlisted)
+      XCTAssertNil(unreachable)
+    }
+
     // MARK: Edge's per-device proof, for the default channel
 
     func testOnlyPerDeviceEvidenceMakesEdgeTheDefaultForAMac() async throws {

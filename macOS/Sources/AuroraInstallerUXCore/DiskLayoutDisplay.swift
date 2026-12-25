@@ -186,7 +186,8 @@
       }
 
       public var sizeText: String {
-        kind == .shrink
+        guard maximumBytes > 0 else { return "not enough space" }
+        return kind == .shrink
           ? "up to \(PlainLanguage.bytes(maximumBytes))" : PlainLanguage.bytes(maximumBytes)
       }
     }
@@ -201,6 +202,25 @@
       self.segments = segments
       self.rows = rows
       self.options = options
+    }
+
+    /// The same screen with the room the release needs on macOS taken off every
+    /// shrink, as planning does. While `reserve` isn't known (the catalog is
+    /// still being read, or can't be), each shrink says it is an estimate.
+    public func reserving(_ reserve: UInt64?) -> DiskLayoutDisplay {
+      DiskLayoutDisplay(
+        totalBytes: totalBytes, segments: segments, rows: rows,
+        options: options.map { option in
+          guard option.kind == .shrink else { return option }
+          let note =
+            reserve.map { "Installing needs another \(PlainLanguage.bytes($0)) in macOS." }
+            ?? "This is an estimate: installing needs room in macOS too."
+          return Option(
+            kind: option.kind, target: option.target, title: option.title,
+            detail: "\(option.detail) \(note)",
+            maximumBytes: option.maximumBytes - min(option.maximumBytes, reserve ?? 0),
+            adjacentFreeBytes: option.adjacentFreeBytes)
+        })
     }
 
     /// A Mac with only one macOS keeps today's flow: the screen is shown when

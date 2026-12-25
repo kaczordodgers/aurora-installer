@@ -44,31 +44,14 @@
     public let payload: StagedInstallerArtifact
     public let installerCompatibility: InstallerCompatibility?
 
-    /// Room beyond the staged downloads for the app handoff's full-copy
-    /// fallback and the helper's verified copy, both of which remain on macOS
-    /// while the engine checks resize limits.
-    public var additionalHandoffBytes: UInt64 {
-      var total: UInt64 = 0
-      for staged in [metadata, payload] {
-        let (copies, copyOverflow) = staged.artifact.expectedSizeBytes.multipliedReportingOverflow(
-          by: 2)
-        let (sum, sumOverflow) = total.addingReportingOverflow(copies)
-        guard !copyOverflow, !sumOverflow else {
-          return UInt64.max
-        }
-        total = sum
-      }
-      return total
+    private var delivery: PinnedInstallerDelivery {
+      PinnedInstallerDelivery(metadata: metadata.artifact, payload: payload.artifact)
     }
 
-    /// What planning withholds from Linux. The payload downloads while the
-    /// engine inspects the disk, so the part not yet on the volume is reserved
-    /// too; otherwise the ceiling would depend on how far the download got.
+    public var additionalHandoffBytes: UInt64 { delivery.additionalHandoffBytes }
+
     public func planningReserveBytes(payloadBytesOnDisk: UInt64) -> UInt64 {
-      let size = payload.artifact.expectedSizeBytes
-      let outstanding = size - min(size, payloadBytesOnDisk)
-      let (total, overflow) = additionalHandoffBytes.addingReportingOverflow(outstanding)
-      return overflow ? UInt64.max : total
+      delivery.planningReserveBytes(payloadBytesOnDisk: payloadBytesOnDisk)
     }
 
     public init(

@@ -653,11 +653,15 @@
   public struct ReleaseChannelReport: Equatable, Sendable {
     public let availability: [ReleaseChannel: ReleaseChannelAvailability]
     public let edge: EdgeCatalogCheck?
+    /// What planning will withhold from Linux for each channel's release.
+    public let planningReserveBytes: [ReleaseChannel: UInt64]
 
     public init(
-      availability: [ReleaseChannel: ReleaseChannelAvailability], edgeQualifiesThisMac: Bool = false
+      availability: [ReleaseChannel: ReleaseChannelAvailability],
+      edgeQualifiesThisMac: Bool = false, planningReserveBytes: [ReleaseChannel: UInt64] = [:]
     ) {
       self.availability = availability
+      self.planningReserveBytes = planningReserveBytes
       edge = availability[.edge].map {
         EdgeCatalogCheck(availability: $0, qualifiesThisMac: edgeQualifiesThisMac)
       }

@@ -126,6 +126,9 @@
     /// Edge's part of the same read, with its proof for this Mac, so Check
     /// Channels Again decides the default from what the menu shows.
     public private(set) var edgeCheck: EdgeCatalogCheck?
+    /// From the same read: what planning will withhold from Linux for each
+    /// channel's release, so the Partitions screen can leave it out too.
+    public private(set) var planningReserveBytes = [ReleaseChannel: UInt64]()
     private var channelAvailabilityRequest = 0
 
     /// Re-reads every channel's signed catalog. Separate from `inspect()` so
@@ -138,6 +141,7 @@
       guard request == channelAvailabilityRequest else { return }
       channelAvailability = report.availability
       edgeCheck = report.edge
+      planningReserveBytes = report.planningReserveBytes
     }
 
     /// The channel the plan on screen reads when it is a Reset or boot loader

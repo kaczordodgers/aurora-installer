@@ -478,6 +478,19 @@
       XCTAssertEqual(session.channelAvailability, current)
     }
 
+    func testTheChannelReadAlsoSaysWhatPlanningWillReserve() async {
+      let environment = MockInstallerEnvironment()
+      environment.planningReserveBytes = [.testing: 10_000_000_000]
+      let session = InstallerSession(environment: environment)
+      XCTAssertEqual(session.planningReserveBytes, [:])
+      await session.refreshChannelAvailability()
+      XCTAssertEqual(session.planningReserveBytes, [.testing: 10_000_000_000])
+      // A later read that finds no release leaves no stale size behind.
+      environment.planningReserveBytes = [:]
+      await session.refreshChannelAvailability()
+      XCTAssertEqual(session.planningReserveBytes, [:])
+    }
+
     func testPrivateLimineProfileSubmitsExplicitEncryptionChoice() async throws {
       for encrypt in [false, true] {
         let environment = MockInstallerEnvironment()
@@ -2536,6 +2549,13 @@
     var availabilityAnswers = [[ReleaseChannel: ReleaseChannelAvailability]]()
     var availabilityGates = [OperationGate?]()
     private var availabilityChecks = 0
+
+    var planningReserveBytes = [ReleaseChannel: UInt64]()
+
+    func channelReport() async -> ReleaseChannelReport {
+      ReleaseChannelReport(
+        availability: await channelAvailability(), planningReserveBytes: planningReserveBytes)
+    }
 
     func channelAvailability() async -> [ReleaseChannel: ReleaseChannelAvailability] {
       let check = availabilityChecks

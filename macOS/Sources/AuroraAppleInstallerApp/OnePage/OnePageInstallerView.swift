@@ -520,7 +520,7 @@ struct OnePageInstallerView: View {
 
     case .partitions(_, let layout):
       PartitionsPanel(
-        layout: layout,
+        layout: layout.reserving(channel.flatMap { session.planningReserveBytes[$0] }),
         selectedOption: Binding(
           get: { partitionOption(in: layout)?.id }, set: { selectedPartitionOption = $0 }),
         enabled: session.canChoosePartitionAction,

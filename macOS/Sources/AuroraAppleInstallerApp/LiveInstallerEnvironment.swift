@@ -241,9 +241,10 @@ final class LiveInstallerEnvironment: InstallerEnvironment, @unchecked Sendable 
       } catch {
         return ReleaseChannelAvailability(checkError: error)
       }
-      return await availability(
+      return await catalogCheck(
         of: .rc, configuration: configuration, stateDirectory: stateDirectory,
-        deviceIdentifier: deviceIdentifier)
+        deviceIdentifier: deviceIdentifier
+      ).catalog.availability
     }
   }
 
@@ -261,40 +262,19 @@ final class LiveInstallerEnvironment: InstallerEnvironment, @unchecked Sendable 
       } catch {
         return EdgeCatalogCheck(availability: ReleaseChannelAvailability(checkError: error))
       }
-      return await edgeCatalogCheck(
-        configuration: configuration, stateDirectory: stateDirectory,
-        deviceIdentifier: deviceIdentifier)
+      return await catalogCheck(
+        of: .edge, configuration: configuration, stateDirectory: stateDirectory,
+        deviceIdentifier: deviceIdentifier
+      ).catalog
     }
   }
 
-  /// Edge's catalog read once: what it offers this Mac and whether this Mac is
-  /// family-qualified.
-  private static func edgeCatalogCheck(
-    configuration: InstallerReleaseConfiguration, stateDirectory: URL, deviceIdentifier: String
-  ) async -> EdgeCatalogCheck {
-    let previouslyAccepted: AcceptedCatalogIdentity?
-    do {
-      previouslyAccepted = try AcceptedCatalogIdentityStore(
-        directory: stateDirectory,
-        channel: .edge
-      ).load()
-    } catch {
-      return EdgeCatalogCheck(availability: ReleaseChannelAvailability(checkError: error))
-    }
-    return await InstallerReleaseAssetCoordinator().edgeCheck(
-      configuration: configuration,
-      deviceIdentifier: deviceIdentifier,
-      validationTime: Date(),
-      previouslyAcceptedCatalog: previouslyAccepted
-    )
-  }
-
-  /// Reads one channel's signed catalog for this Mac. Rollback state that
+  /// Reads one channel's signed catalog for this Mac, once. Rollback state that
   /// cannot be read counts as unverifiable rather than skipping the check.
-  private static func availability(
+  private static func catalogCheck(
     of channel: ReleaseChannel, configuration: InstallerReleaseConfiguration,
     stateDirectory: URL, deviceIdentifier: String
-  ) async -> ReleaseChannelAvailability {
+  ) async -> ReleaseChannelCheck {
     let previouslyAccepted: AcceptedCatalogIdentity?
     do {
       previouslyAccepted = try AcceptedCatalogIdentityStore(
@@ -302,9 +282,9 @@ final class LiveInstallerEnvironment: InstallerEnvironment, @unchecked Sendable 
         channel: channel
       ).load()
     } catch {
-      return ReleaseChannelAvailability(checkError: error)
+      return ReleaseChannelCheck(checkError: error)
     }
-    return await InstallerReleaseAssetCoordinator().availability(
+    return await InstallerReleaseAssetCoordinator().check(
       configuration: configuration,
       channel: channel,
       deviceIdentifier: deviceIdentifier,
@@ -647,35 +627,29 @@ final class LiveInstallerEnvironment: InstallerEnvironment, @unchecked Sendable 
       return everyChannelFailed(error)
     }
     return await withTaskGroup(
-      of: (ReleaseChannel, EdgeCatalogCheck).self
+      of: (ReleaseChannel, ReleaseChannelCheck).self
     ) { group in
       for channel in ReleaseChannel.allCases {
         group.addTask {
-          guard channel != .edge else {
-            return (
-              channel,
-              await Self.edgeCatalogCheck(
-                configuration: configuration, stateDirectory: stateDirectory,
-                deviceIdentifier: deviceIdentifier)
-            )
-          }
-          return (
+          (
             channel,
-            EdgeCatalogCheck(
-              availability: await Self.availability(
-                of: channel, configuration: configuration, stateDirectory: stateDirectory,
-                deviceIdentifier: deviceIdentifier))
+            await Self.catalogCheck(
+              of: channel, configuration: configuration, stateDirectory: stateDirectory,
+              deviceIdentifier: deviceIdentifier)
           )
         }
       }
       var availability = [ReleaseChannel: ReleaseChannelAvailability]()
+      var planningReserveBytes = [ReleaseChannel: UInt64]()
       var edgeQualifiesThisMac = false
       for await (channel, check) in group {
-        availability[channel] = check.availability
-        if channel == .edge { edgeQualifiesThisMac = check.qualifiesThisMac }
+        availability[channel] = check.catalog.availability
+        planningReserveBytes[channel] = check.planningReserveBytes
+        if channel == .edge { edgeQualifiesThisMac = check.catalog.qualifiesThisMac }
       }
       return ReleaseChannelReport(
-        availability: availability, edgeQualifiesThisMac: edgeQualifiesThisMac)
+        availability: availability, edgeQualifiesThisMac: edgeQualifiesThisMac,
+        planningReserveBytes: planningReserveBytes)
     }
   }
 

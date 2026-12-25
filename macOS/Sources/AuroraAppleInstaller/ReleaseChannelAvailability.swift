@@ -82,39 +82,79 @@
     }
   }
 
+  /// One read of one channel's catalog: what it offers this Mac, and the room
+  /// its release needs on macOS.
+  public struct ReleaseChannelCheck: Equatable, Sendable {
+    public let catalog: EdgeCatalogCheck
+    /// What planning withholds from Linux before any of the release is
+    /// downloaded. Nil when the catalog has no release for this Mac.
+    public let planningReserveBytes: UInt64?
+
+    public init(catalog: EdgeCatalogCheck, planningReserveBytes: UInt64? = nil) {
+      self.catalog = catalog
+      self.planningReserveBytes = planningReserveBytes
+    }
+
+    public init(checkError error: any Error) {
+      self.init(
+        catalog: EdgeCatalogCheck(availability: ReleaseChannelAvailability(checkError: error)))
+    }
+  }
+
   extension InstallerReleaseAssetCoordinator {
-    /// Reads one profile's Edge catalog once and says both what it offers this
-    /// Mac and whether this Mac is family-qualified. Read-only, like
-    /// `availability`.
+    /// Reads one channel's signed catalog once and says what it offers this
+    /// Mac, whether this Mac is family-qualified (Edge only) and the room the
+    /// release needs. Read-only: it checks the rollback floor but records
+    /// nothing.
+    public func check(
+      configuration: InstallerReleaseConfiguration,
+      channel: ReleaseChannel,
+      deviceIdentifier: String,
+      validationTime: Date,
+      previouslyAcceptedCatalog: AcceptedCatalogIdentity?
+    ) async -> ReleaseChannelCheck {
+      do {
+        let catalog = try await verifiedCatalog(
+          configuration: configuration,
+          channel: channel,
+          validationTime: validationTime,
+          previouslyAcceptedCatalog: previouslyAcceptedCatalog
+        )
+        var reserve: UInt64?
+        if case .admitted(let record) = catalog.support.admission(for: deviceIdentifier) {
+          reserve = record.delivery?.planningReserveBytes(payloadBytesOnDisk: 0)
+        }
+        return ReleaseChannelCheck(
+          catalog: EdgeCatalogCheck(
+            availability: ReleaseChannelAvailability(
+              admittedDeviceIdentifiers: catalog.support.deviceIdentifiers,
+              deviceIdentifier: deviceIdentifier
+            ),
+            qualifiesThisMac: ReleaseCatalogChannelPolicy.qualifiedDeviceIdentifiers(
+              edgePayload: catalog.payload
+            ).contains(deviceIdentifier)
+          ),
+          planningReserveBytes: reserve
+        )
+      } catch {
+        return ReleaseChannelCheck(checkError: error)
+      }
+    }
+
+    /// `check` for one profile's Edge catalog, without the release's size.
     public func edgeCheck(
       configuration: InstallerReleaseConfiguration,
       deviceIdentifier: String,
       validationTime: Date,
       previouslyAcceptedCatalog: AcceptedCatalogIdentity?
     ) async -> EdgeCatalogCheck {
-      do {
-        let catalog = try await verifiedCatalog(
-          configuration: configuration,
-          channel: .edge,
-          validationTime: validationTime,
-          previouslyAcceptedCatalog: previouslyAcceptedCatalog
-        )
-        return EdgeCatalogCheck(
-          availability: ReleaseChannelAvailability(
-            admittedDeviceIdentifiers: catalog.deviceIdentifiers,
-            deviceIdentifier: deviceIdentifier
-          ),
-          qualifiesThisMac: ReleaseCatalogChannelPolicy.qualifiedDeviceIdentifiers(
-            edgePayload: catalog.payload
-          ).contains(deviceIdentifier)
-        )
-      } catch {
-        return EdgeCatalogCheck(availability: ReleaseChannelAvailability(checkError: error))
-      }
+      await check(
+        configuration: configuration, channel: .edge, deviceIdentifier: deviceIdentifier,
+        validationTime: validationTime, previouslyAcceptedCatalog: previouslyAcceptedCatalog
+      ).catalog
     }
 
-    /// Reads one channel's signed catalog and says what it offers this Mac.
-    /// Read-only: it checks the rollback floor but records nothing.
+    /// `check`, reduced to what the channel offers this Mac.
     public func availability(
       configuration: InstallerReleaseConfiguration,
       channel: ReleaseChannel,
@@ -122,20 +162,10 @@
       validationTime: Date,
       previouslyAcceptedCatalog: AcceptedCatalogIdentity?
     ) async -> ReleaseChannelAvailability {
-      do {
-        let admitted = try await supportedDeviceIdentifiers(
-          configuration: configuration,
-          channel: channel,
-          validationTime: validationTime,
-          previouslyAcceptedCatalog: previouslyAcceptedCatalog
-        )
-        return ReleaseChannelAvailability(
-          admittedDeviceIdentifiers: admitted,
-          deviceIdentifier: deviceIdentifier
-        )
-      } catch {
-        return ReleaseChannelAvailability(checkError: error)
-      }
+      await check(
+        configuration: configuration, channel: channel, deviceIdentifier: deviceIdentifier,
+        validationTime: validationTime, previouslyAcceptedCatalog: previouslyAcceptedCatalog
+      ).catalog.availability
     }
   }
 #endif
