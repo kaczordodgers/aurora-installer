@@ -140,6 +140,22 @@
       } admit: { before, after in
         try replacing(before, after, uuid: dataUUID, name: label + " - Data", roles: ["Data"])
       }
+      for (role, short) in [("Preboot", "B"), ("Recovery", "R")] {
+        if try container(current).volumes.contains(where: { $0.roles == [role] }) { continue }
+        try mutate { before in
+          let reference = try platform.containerReference(target, before)
+          return ["apfs", "addVolume", reference, "apfs", role, "-role", short]
+        } admit: { before, after in
+          let added = after.volumes.filter { item in
+            !before.volumes.contains { $0.uuid == item.uuid }
+          }
+          guard added.count == 1, let item = added.first, item.name == role, item.roles == [role],
+            item.group == nil, after.volumes.filter({ $0.uuid != item.uuid }) == before.volumes
+          else { throw NativeStubVolumeError.changedVolumes }
+        }
+      }
+      // System comes last: inspection refuses the whole disk over a System volume
+      // without Preboot and Recovery, so a stop in between must never leave one.
       try mutate { before in
         let reference = try platform.containerReference(target, before)
         return [
@@ -163,20 +179,6 @@
         }
         guard after.volumes.filter({ $0.uuid != system.uuid }) == expected else {
           throw NativeStubVolumeError.changedVolumes
-        }
-      }
-      for (role, short) in [("Preboot", "B"), ("Recovery", "R")] {
-        if try container(current).volumes.contains(where: { $0.roles == [role] }) { continue }
-        try mutate { before in
-          let reference = try platform.containerReference(target, before)
-          return ["apfs", "addVolume", reference, "apfs", role, "-role", short]
-        } admit: { before, after in
-          let added = after.volumes.filter { item in
-            !before.volumes.contains { $0.uuid == item.uuid }
-          }
-          guard added.count == 1, let item = added.first, item.name == role, item.roles == [role],
-            item.group == nil, after.volumes.filter({ $0.uuid != item.uuid }) == before.volumes
-          else { throw NativeStubVolumeError.changedVolumes }
         }
       }
       let completed = try container(current)

@@ -681,6 +681,23 @@
       }
     }
 
+    /// Inspection refuses the whole disk over a System volume without Preboot
+    /// and Recovery, which would also block Erase.
+    func testAnInterruptionNeverLeavesASystemVolumeWithoutPrebootAndRecovery() throws {
+      for command in 2...6 {
+        let fixture = try InputFixture(kind: "free")
+        defer { fixture.remove() }
+        fixture.stopAtCommand = command
+        XCTAssertThrowsError(try fixture.prepare())
+        let container = try XCTUnwrap(
+          fixture.snapshot.containers.first { $0.storeUUID.hasSuffix("000009") })
+        let roles = Set(container.volumes.flatMap(\.roles))
+        XCTAssertTrue(
+          !roles.contains("System") || roles.isSuperset(of: ["Preboot", "Recovery"]),
+          "stopped at command \(command): \(roles.sorted())")
+      }
+    }
+
     func testVolumePreparationPreservesAutomaticVolumesAndReconcilesAMountFailure() throws {
       for fault in ["automatic-volumes", "system-mount-error"] {
         let fixture = try InputFixture(kind: "free")
