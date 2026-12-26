@@ -100,8 +100,9 @@ follows its stub firmware. It starts after `multi-user.target` and checks local 
    `firmware/wifi/` and `firmware/bluetooth/` (this Mac's board), so a later
    rebuild (`asahi-fwupdate`) gives the same set.
 6. **Swap.** Both are backed up to `/var/lib/aurora-rollback/wifi-firmware-*`
-   (the last two backups are kept), copied to the ESP and swapped in. On any
-   failure the ESP keeps its old files.
+   (the last two backups are kept), copied to the ESP and swapped in. The old
+   copy is deleted only once the swap is on the disk. On any failure the ESP
+   keeps its old files.
 7. **Next boot.** The boot unpacks `vendorfw/` as always and the drivers load
    the new firmware. Nothing is reloaded in the running system: on a Mac
    whose only network is Wi-Fi, reloading the driver can leave it

@@ -1227,6 +1227,18 @@ def fsync_tree(path):
             os.close(fd)
 
 
+def flush(esp):
+    """Everything written to the ESP so far is on the disk. On FAT, sync
+    writes the blocks but leaves them in the disk's own cache, in any order;
+    only an fsync there empties it."""
+    os.sync()
+    fd = os.open(esp, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def tree_hashes(path):
     path = pathlib.Path(path)
     if path.is_file():
@@ -1275,9 +1287,12 @@ def commit(esp, pairs, backup, swap=exchange):
         for src, new, _ in staging:
             remove(new)
             copy_verified(src, new)
-        os.sync()
+        flush(esp)
         for _, new, cur in staging:
             undo.append(swap_in(new, cur, swap))
+        # Before the old copy goes: FAT frees its clusters, and a power loss
+        # must not keep that and lose the swap.
+        flush(esp)
     except BaseException as e:
         failed = []
         for u in reversed(undo):
@@ -1288,8 +1303,11 @@ def commit(esp, pairs, backup, swap=exchange):
         if failed:
             raise Transient(f"the swap failed ({e}) and could not be undone ({failed[0]}); "
                             f"restore from {backup}") from e
-        for _, new, _ in staging:
-            with contextlib.suppress(OSError):
+        # The same order after an undo. If it cannot be flushed, the copies
+        # stay for the next run to remove.
+        with contextlib.suppress(OSError):
+            flush(esp)
+            for _, new, _ in staging:
                 remove(new)
         raise Transient(f"the swap failed and was undone, the ESP is unchanged: {e}") from e
     for _, new, _ in staging:

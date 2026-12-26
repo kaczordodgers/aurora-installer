@@ -619,6 +619,61 @@ class UpdateTest(Case):
         self.assertFalse((esp / "vendorfw.new").exists())
 
 
+    def esp_steps(self, esp, swap, fail=None):
+        """The order in which an update syncs, flushes (fsync of a directory
+        on the ESP), swaps and deletes. fail: the swap that raises."""
+        steps, calls = [], []
+        real_fsync, real_remove = os.fsync, awf.remove
+
+        def fsync(fd):
+            real_fsync(fd)
+            if os.path.samestat(os.fstat(fd), os.stat(esp)):
+                steps.append("flush")
+
+        def remove(path):
+            if os.path.lexists(path):
+                steps.append(f"delete {pathlib.Path(path).name}")
+            real_remove(path)
+
+        def swapped(a, b):
+            calls.append(b)
+            if len(calls) == fail:
+                raise OSError("I/O error")
+            steps.append("swap")
+            return swap(a, b)
+        with mock.patch.object(awf.os, "sync", side_effect=lambda: steps.append("sync")), \
+                mock.patch.object(awf.os, "fsync", side_effect=fsync), \
+                mock.patch.object(awf, "remove", side_effect=remove):
+            with contextlib.suppress(awf.Transient):
+                self.update(esp, self.macos(wifi_tree("new")), swap=swapped)
+        return steps
+
+    @staticmethod
+    def swap_dirs(a, b):
+        """The exchange, on any file system."""
+        spare = pathlib.Path(str(a) + ".spare")
+        os.rename(a, spare)
+        os.rename(b, a)
+        os.rename(spare, b)
+        return True
+
+    def test_the_swap_is_on_the_disk_before_the_old_copy_goes(self):
+        # FAT frees the old copy's clusters: stored without the swap, that
+        # leaves a vendorfw/ that nothing can read.
+        esp = make_esp(self.root, wifi_tree("old"))
+        steps = self.esp_steps(esp, self.swap_dirs)
+        self.assertEqual(steps[:8], ["sync", "flush", "swap", "swap", "sync", "flush",
+                                     "delete all_firmware.tar.gz.new", "delete vendorfw.new"])
+
+    def test_an_undone_swap_is_on_the_disk_before_the_new_copy_goes(self):
+        esp = make_esp(self.root, wifi_tree("old"))
+        before = awf.tree_hashes(esp)
+        steps = self.esp_steps(esp, self.swap_dirs, fail=2)
+        self.assertEqual(steps, ["sync", "flush", "swap", "swap", "sync", "flush",
+                                 "delete all_firmware.tar.gz.new", "delete vendorfw.new"])
+        self.assertEqual(awf.tree_hashes(esp), before)
+
+
 class VerifyRevertTest(Case):
     def changed(self):
         esp = make_esp(self.root, wifi_tree("old"))
